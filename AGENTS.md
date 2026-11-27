@@ -3,7 +3,7 @@
 这是一个“AI 执行远程 Claude Workspace”项目。任何 coding agent 在执行服务器操作前，必须先完整阅读本文件和 README.md。
 
 > [!IMPORTANT]
-> 任何命令、安装、配置、重启或登录操作之前，都必须先完整阅读 README.md 和本文件。不能只读取 Prompt、摘要或单个脚本后直接执行。
+> 任何命令、安装、配置、重启或登录操作之前，都必须先完整阅读 README.md 和本文件；涉及 VS Code Remote Tunnel 的部署、升级或排障时，还必须先完整阅读 docs/vscode-remote-tunnel.md。不能只读取 Prompt、摘要或单个脚本后直接执行。
 
 > [!NOTE]
 > 如果 README.md、用户当前指令和现场状态出现冲突，以更严格的安全边界为准；需要扩大范围时先暂停并询问用户。
@@ -90,9 +90,11 @@
 - code-server 只打开 /srv/claude-workspace/projects，使用密码认证、disable telemetry、回环监听和 tmux。其默认 Claude 入口是终端 CLI；不得假定或伪装已有 Claude 侧边栏。
 - Claude Code 运行时清除 ANTHROPIC_API_KEY、ANTHROPIC_BASE_URL、ANTHROPIC_AUTH_TOKEN、CLAUDE_CODE_OAUTH_TOKEN、HTTP_PROXY、HTTPS_PROXY、ALL_PROXY 等环境变量。
 - Tunnel 使用 credentials-file，不把长期 Token 放在 ExecStart 或 shell history。
-- 可选 VS Code Remote Tunnel 必须使用官方 ARM64 CLI 的固定版本和校验和、root 管理的受限 wrapper、独立 CLI/Server/extensions 目录及资源上限；远程扩展只安装官方 ID `Anthropic.claude-code`。
-- code-server 和 VS Code Remote Tunnel 必须使用同一非 root 用户、运行 HOME、projects 和工作区内的 TMUX_TMPDIR，但扩展目录必须分开。两端不得并发修改同一文件、执行 Git 写操作或恢复同一 Claude 会话。
-- Remote Tunnel GitHub device login 和 Claude 登录必须由用户完成；不得在命令行、仓库或聊天中传递 access/refresh token，也不得复制其他机器的注册状态。
+- 可选 VS Code Remote Tunnel 必须使用对应架构的官方 VS Code CLI 固定版本/commit 与校验和、root 管理的受限 wrapper（/usr/local/bin/vscode-tunnel，固定 VSCODE_CLI_DATA_DIR、清除 API/代理/token 变量、仅放行 version/tunnel、禁止命令行传递 token 并强制 login 带 `--provider github`）、独立 CLI/Server/extensions 目录及按主机内存设定的合理资源上限（避免过低 `MemoryHigh` 节流 Claude Code）；远程扩展只安装官方 ID `Anthropic.claude-code`。
+- 新版 VS Code Agent Host 会读取默认 `~/.vscode-server/extensions`，部署时必须将 `/srv/claude-workspace/home/.vscode-server/extensions` 软链接到 `/srv/claude-workspace/home/.local/share/vscode-tunnel-extensions`（若原路径已有非空目录或异常软链接，立即停止并询问用户），仍与 code-server 扩展目录保持隔离。
+- `vscode-tunnel-claude-workspace.service` 启用 systemd 加固时保持 `CapabilityBoundingSet=` 与 `AmbientCapabilities=` 为空，同时保留 `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`（供 Node/VS Code 枚举网卡）与 `ProtectProc=invisible` + `ProcSubset=all`（允许读取 `/proc/stat`）。检查授权状态必须通过 wrapper 执行 `tunnel user show`，不得直接调用底层二进制。
+- code-server 和 VS Code Remote Tunnel 必须使用同一非 root 用户、运行 HOME、projects 和工作区内的共享 `TMUX_TMPDIR=/srv/claude-workspace/home/.tmux`（保留各自 `PrivateTmp=true`），但扩展目录必须分开。两端不得并发修改同一文件、执行 Git 写操作或恢复同一 Claude 会话。
+- Remote Tunnel GitHub device login 和 Claude 登录必须由用户完成；不得在命令行、仓库或聊天中传递 access/refresh token，也不得复制其他机器的注册状态。本地 VS Code 升级引发 `version mismatch` 时，通过受管流程对齐服务器 CLI 并保留 `vscode-tunnel-cli` 授权与注册状态，清理缓存只删除未被引用的旧 Remote Server/Dev Containers 目录。
 - systemd 停止/回滚工作区时只能操作名称以 claude-workspace 或 code-server-claude-workspace、cloudflared-claude-workspace、vscode-tunnel-claude-workspace 开头的单元。
 - 如果需要宿主机 egress 限制，必须先说明规则会影响哪些 UID/bridge，并只创建独立表；绝不 flush 现有防火墙。
 

@@ -81,19 +81,58 @@ check_unit() {
 }
 
 check_optional_vscode_tunnel() {
-  local unit=vscode-tunnel-claude-workspace.service exec_start
+  local unit=vscode-tunnel-claude-workspace.service exec_start unit_env addr_families protect_proc proc_subset
+  local default_ext=/srv/claude-workspace/home/.vscode-server/extensions
+  local managed_ext=/srv/claude-workspace/home/.local/share/vscode-tunnel-extensions
+
   if ! have systemctl || ! systemctl cat "$unit" >/dev/null 2>&1; then
     warn "optional systemd unit is not installed: $unit"
     return
   fi
 
   check_unit "$unit" yes
+  if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+    warn "optional systemd unit is not enabled at boot: $unit"
+  fi
+
   exec_start=$(systemctl show "$unit" -p ExecStart --value 2>/dev/null || true)
   if printf '%s\n' "$exec_start" | grep -q ' tunnel ' &&
      ! printf '%s\n' "$exec_start" | grep -Eq -- 'serve-web|--host([=[:space:]]|$)|--port([=[:space:]]|$)'; then
     say "VS Code Remote Tunnel is configured as an outbound tunnel"
   else
     fail "VS Code Remote Tunnel ExecStart is missing tunnel mode or contains a listener option"
+  fi
+
+  if [ -x /usr/local/bin/vscode-tunnel ]; then
+    say "found managed VS Code Tunnel wrapper: /usr/local/bin/vscode-tunnel"
+  else
+    warn "managed VS Code Tunnel wrapper missing or not executable: /usr/local/bin/vscode-tunnel"
+  fi
+
+  unit_env=$(systemctl show "$unit" -p Environment --value 2>/dev/null || true)
+  if printf '%s\n' "$unit_env" | tr ' ' '\n' | grep -Fxq 'TMUX_TMPDIR=/srv/claude-workspace/home/.tmux'; then
+    say "VS Code Remote Tunnel shares workspace TMUX_TMPDIR"
+  else
+    warn "VS Code Remote Tunnel does not set TMUX_TMPDIR=/srv/claude-workspace/home/.tmux"
+  fi
+
+  addr_families=$(systemctl show "$unit" -p RestrictAddressFamilies --value 2>/dev/null || true)
+  if [ -n "$addr_families" ] && ! printf '%s\n' "$addr_families" | grep -Eq '(^|[[:space:]])AF_NETLINK([[:space:]]|$)'; then
+    warn "VS Code Remote Tunnel RestrictAddressFamilies omits AF_NETLINK (may break Node/extension host)"
+  fi
+
+  protect_proc=$(systemctl show "$unit" -p ProtectProc --value 2>/dev/null || true)
+  proc_subset=$(systemctl show "$unit" -p ProcSubset --value 2>/dev/null || true)
+  if [ "$protect_proc" = invisible ] && [ "$proc_subset" = pid ]; then
+    warn "VS Code Remote Tunnel sets ProcSubset=pid; modern VS Code Server expects ProcSubset=all with ProtectProc=invisible"
+  fi
+
+  if [ -d /srv/claude-workspace/home/.vscode-server ] && [ -x /srv/claude-workspace/home/.vscode-server ] && have readlink; then
+    if [ -L "$default_ext" ] && [ "$(readlink "$default_ext" 2>/dev/null || true)" = "$managed_ext" ]; then
+      say "VS Code default extensions path links to managed Tunnel extensions"
+    else
+      warn "VS Code default extensions path ($default_ext) is not symlinked to $managed_ext"
+    fi
   fi
 }
 

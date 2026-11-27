@@ -29,7 +29,7 @@
 
 ![code-server 中通过 tmux 运行 Claude Code（域名已移除）](assets/claude-code-tmux.png)
 
-如果更习惯本地 VS Code，可以启用可选的 Remote Tunnel。此时本地 VS Code 只是远程界面，Claude Code 扩展、终端、Git 和项目仍在服务器运行。
+如果更习惯本地 VS Code，可以启用可选的 Remote Tunnel。此时本地 VS Code 只是远程界面，Claude Code 扩展、终端、Git 和项目仍在服务器运行。详细用法、独立配置 Prompt 和故障排查见 [VS Code Remote Tunnel 使用与配置指南](docs/vscode-remote-tunnel.md)。
 
 ## 写在前面
 
@@ -179,8 +179,8 @@ chmod +x scripts/check.sh
 - code-server 使用密码认证和回环监听；Claude Code 不设置 ANTHROPIC_API_KEY、ANTHROPIC_BASE_URL、ANTHROPIC_AUTH_TOKEN、CLAUDE_CODE_OAUTH_TOKEN，也不继承 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY。
 - Claude Code 在 /srv/claude-workspace/projects 中运行，并用 tmux 保持长任务。不要复制其他设备的 ~/.claude、~/.claude.json、Cookie 或 OAuth 状态。
 - code-server 的默认 Claude 入口是终端/tmux，不要声称它已经有 Claude 侧边栏，也不要从非官方市场下载同名扩展。
-- 如果我确认启用桌面 VS Code：先让我选择一个不含域名、用户名或主机名的 Tunnel 名称。固定官方 ARM64 VS Code CLI 的版本和 SHA-256，用 root 管理的受限 wrapper 与 vscode-tunnel-claude-workspace.service 运行；该服务必须与 code-server 使用同一非 root 用户、HOME、/srv/claude-workspace/projects 和工作区内的 TMUX_TMPDIR，但分别使用 /srv/claude-workspace/home/.local/share/vscode-tunnel-cli、/srv/claude-workspace/home/.local/share/vscode-tunnel-server 和 /srv/claude-workspace/home/.local/share/vscode-tunnel-extensions。ExecStart 使用 wrapper 执行 `tunnel --name <TUNNEL_NAME> --no-sleep --accept-server-license-terms --server-data-dir ... --extensions-dir ...`。只建立出站 Remote Tunnel，不开放 SSH、Caddy、DNS 或新监听端口，不运行 `tunnel service install` 或 `code update`。
-- Remote Tunnel 用 GitHub device login 人工授权；不要索要或把 access/refresh token 放在命令行。连接后只在“远程：Tunnel”一侧安装官方 `Anthropic.claude-code` 扩展。本地 VS Code 不连接 code.<ZONE>，Cloudflare Access 也不保护这条微软 Tunnel 链路。
+- 如果我确认启用桌面 VS Code：先阅读 docs/vscode-remote-tunnel.md，并让我确认一个不含域名、IP、用户名或主机名的 Tunnel 名称以及我本地 VS Code 当前版本号/commit。按服务器架构固定官方 VS Code CLI 的版本、commit 和 SHA-256，用 root 管理的受限 wrapper（/usr/local/bin/vscode-tunnel，固定 VSCODE_CLI_DATA_DIR、清除 API/代理/token 变量、仅放行 version/tunnel、拒绝命令行 token 并强制 login 带 `--provider github`）与独立 vscode-tunnel-claude-workspace.service 运行。该服务必须与 code-server 使用同一非 root 用户、HOME、/srv/claude-workspace/projects 和共享 TMUX_TMPDIR=/srv/claude-workspace/home/.tmux，但分别使用 /srv/claude-workspace/home/.local/share/vscode-tunnel-cli、/srv/claude-workspace/home/.local/share/vscode-tunnel-server 和 /srv/claude-workspace/home/.local/share/vscode-tunnel-extensions，并将 /srv/claude-workspace/home/.vscode-server/extensions 软链接到专用 Tunnel 扩展目录（若原处已有非空目录先停下来确认）。ExecStart 通过 wrapper 执行 `tunnel --name <TUNNEL_NAME> --no-sleep --accept-server-license-terms --server-data-dir ... --extensions-dir ...`。systemd 安全加固保持 CapabilityBoundingSet 为空，但保留 `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` 和 `ProtectProc=invisible` + `ProcSubset=all`，并按主机内存设置合理的 CPU/内存/任务上限（避免过低 MemoryHigh 节流 Claude）。只建立出站 Remote Tunnel，不开放 SSH、Caddy、DNS 或新监听端口，不运行 `tunnel service install` 或 `code update`。
+- Remote Tunnel 用 GitHub device login 人工授权；不要索要或把 access/refresh token 放在命令行；检查授权状态时必须调用 wrapper 的 `tunnel user show` 而非底层二进制。连接后只在“远程：Tunnel”一侧安装官方 `Anthropic.claude-code` 扩展。本地 VS Code 不连接 code.<ZONE>，Cloudflare Access 也不保护这条微软 Tunnel 链路。
 - code-server 和 VS Code Remote Tunnel 可以共享项目、Claude Code 登录态和 tmux，但不能同时修改同一文件、执行 Git 写操作或恢复同一个 Claude 会话。切换入口前保存文件并检查 git status；并行工作使用不同分支和 worktree。
 - 创建 Cloudflare Access 应用时使用默认拒绝，只允许我的邮箱/身份组并要求 MFA。Tunnel 使用独立 locally-managed credentials file，只连接工作区回环端口，不经过现有 Caddy，也不创建源站 A/AAAA 记录。
 - Cloudflare 控制台登录、Access 策略确认、Tunnel 授权、官方 Claude 网页登录和 Claude Code OAuth 登录属于人工步骤。到这些步骤时给出清晰的操作说明并暂停，不要索要或代填秘密。
@@ -196,6 +196,9 @@ chmod +x scripts/check.sh
 ~~~
 
 AI 不能代替你的三个手动确认：Cloudflare Access 策略、官方 Claude 登录、以及最终旧服务零漂移检查。遇到端口或权限冲突时，让 AI 停止比让它“猜一个修复”更安全。
+
+> [!TIP]
+> 如果你**已经部署好**基础工作区，只想单独补充 VS Code Remote Tunnel，或者在本地 VS Code 升级后遇到 `version mismatch` 需要对齐服务器版本，可以直接复制 [VS Code Remote Tunnel 使用与配置指南](docs/vscode-remote-tunnel.md#三可直接复制给-ai-的配置-prompt) 中的**独立配置 Prompt** 与**版本对齐 Prompt**。
 
 ## 需要手动配置的步骤
 
@@ -256,15 +259,18 @@ claude auth status
 
 这是与 `code.<ZONE>` 并列的第二个 Code 入口。服务器运行官方 VS Code CLI Remote Tunnel，本地 VS Code 通过微软的 Tunnel 服务打开服务器目录；不需要 Remote-SSH、VPS 公网端口、Caddy 或第三个域名。
 
+> [!TIP]
+> 这一节是快速概览。完整的**独立配置 Prompt、版本对齐升级 Prompt、防踩坑教程（误点本机隧道清理、`localhost` 回调转交、磁盘缓存清理）和故障排查表**，请直接阅读 [VS Code Remote Tunnel 使用与配置指南](docs/vscode-remote-tunnel.md)。
+
 官方参考：[VS Code Remote Tunnels](https://code.visualstudio.com/docs/remote/tunnels)、[Claude Code for VS Code](https://code.claude.com/docs/en/vs-code)。
 
 让执行 Prompt 的 AI 完成服务器端部署时，必须满足：
 
-- 使用与 code-server 相同的非 root 用户、`/srv/claude-workspace/home`、项目目录和 `TMUX_TMPDIR`，这样两个入口看到相同的项目、Claude Code 登录状态与 tmux；
-- 使用独立的 VS Code CLI、Server 和扩展目录，固定官方 ARM64 版本并校验 SHA-256；
-- 只由 `vscode-tunnel-claude-workspace.service` 建立出站连接，不新增 TCP 监听，不开启 SSH，也不运行 VS Code CLI 自带的 `tunnel service install`；
-- 清除 Anthropic Key/Base URL、第三方 relay 和代理环境变量，并为服务设置独立 CPU、内存、PID 与日志上限；
-- GitHub device login、许可确认和 Claude 登录由用户自己完成，凭据只保存在仓库外的工作区 HOME。
+- 使用与 code-server 相同的非 root 用户、`/srv/claude-workspace/home`、项目目录和共享的 `TMUX_TMPDIR=/srv/claude-workspace/home/.tmux`，这样两个入口在保持 `PrivateTmp=true` 的同时仍能看到相同的项目、Claude Code 登录状态与 tmux；
+- 使用独立的 VS Code CLI、Server 和扩展目录，并将 `~/.vscode-server/extensions` 软链接到专用 Tunnel 扩展目录，避免新版 VS Code Agent Host 找不到远程扩展；按服务器架构固定官方版本并校验 SHA-256；
+- 只由 `vscode-tunnel-claude-workspace.service` 建立出站连接，不新增 TCP 监听，不开启 Remote-SSH，也不运行 `tunnel service install` 或 `code update`；
+- systemd 保持空 capability，同时允许 `RestrictAddressFamilies` 包含 `AF_NETLINK`、使用 `ProtectProc=invisible` + `ProcSubset=all`，避免新版 VS Code 扩展主机异常；按主机内存配置合理上限（8 GiB 以上主机建议软 4 GiB / 硬 6 GiB，避免 `MemoryHigh` 过低导致 Claude 被节流）；
+- 清除 Anthropic Key/Base URL、第三方 relay、代理与 token 环境变量；GitHub device login、许可确认和 Claude 登录由用户自己完成，凭据只保存在仓库外的工作区 HOME。
 
 部署 AI 创建好 wrapper 后，应把 `<WORKSPACE_USER>` 替换成现场确认的非 root 用户，并让你在可信 SSH 终端亲自运行：
 
@@ -276,17 +282,17 @@ sudo -u <WORKSPACE_USER> env -i \
   /usr/local/bin/vscode-tunnel tunnel user login --provider github
 ~~~
 
-服务器显示 GitHub device code 后，在自己的浏览器完成一次授权；保持 SSH 命令运行到它明确报告成功。然后在本地操作：
+服务器显示 GitHub device code 后，在自己的浏览器完成一次授权；保持 SSH 命令运行到它明确报告成功（以后检查授权状态也要通过 `/usr/local/bin/vscode-tunnel tunnel user show`，不要直接调用底层二进制）。授权完成并启用服务后，在本地操作：
 
 1. 安装官方 VS Code Desktop 和微软的 Remote - Tunnels 扩展；
 2. 在 VS Code Accounts 中登录服务器授权时使用的同一个 GitHub 账号；
-3. 打开命令面板，运行 `Remote Tunnels: Connect to Tunnel`，选择部署时自定义的 Tunnel 名称；
-4. 连接后打开 `/srv/claude-workspace/projects/<PROJECT>`，确认窗口左下角显示远程 Tunnel；
-5. 在 Extensions 面板切换到远程端，安装或启用发布者为 Anthropic、ID 为 `Anthropic.claude-code` 的官方扩展；
-6. 打开 Claude 侧边栏。如果它要求登录，只完成官方 Claude 登录；集成终端和侧边栏都在 VPS 上执行。
+3. 打开命令面板，运行 **`Remote Tunnels: Connect to Tunnel`**，选择部署时自定义的 Tunnel 名称（**不要点 Accounts 里的 `Turn on Remote Tunnel Access`**，那是把你本地电脑变成服务器）；
+4. 连接后打开 `/srv/claude-workspace/projects/<PROJECT>`，确认窗口左下角显示远程 Tunnel，终端 `whoami`/`hostname` 指向服务器；
+5. 在 Extensions 面板切换到远程端，将发布者为 Anthropic、ID 为 `Anthropic.claude-code` 的官方扩展安装到 **`Tunnel: <TUNNEL_NAME> - Installed`**（不要只装在 `Local`），并建议关闭该远程扩展的自动更新；
+6. 打开 Claude 侧边栏。如果它要求登录，只完成官方 Claude 登录（若在远程 Chromium 中遇到 `localhost/.../callback` 无法连接，按 [指南的回调转交步骤](docs/vscode-remote-tunnel.md#第-6-步远程-claude-扩展需要重新登录时怎么处理-localhost-回调) 处理）；集成终端和侧边栏都在 VPS 上执行。
 
 > [!NOTE]
-> 本地 VS Code 只是界面。它不通过 `code.<ZONE>`，也不把 Claude 请求改成本地出口；Git、语言运行时、Claude Code 扩展和项目文件仍在 VPS。网页 code-server 在桌面 Tunnel 故障时仍可作为独立备用入口。
+> 本地 VS Code 只是界面。它不通过 `code.<ZONE>`，也不把 Claude 请求改成本地出口；Git、语言运行时、Claude Code 扩展和项目文件仍在 VPS。如果 VS Code 弹窗提示“远程服务器上的 VS Code CLI 更新可用”，请选择 **暂不 / Not Now**，改用 [指南中的版本对齐 Prompt](docs/vscode-remote-tunnel.md#prompt-2本地-vs-code-升级后对齐服务器-tunnel-cli-版本) 受管升级。网页 code-server 在桌面 Tunnel 故障时仍可作为独立备用入口。
 
 > [!IMPORTANT]
 > 两个入口可以同时在线，但不能同时修改同一文件、执行 Git 写操作或恢复同一个 Claude 会话。切换前保存文件并运行 `git status`；确需并行时使用不同分支和 worktree。tmux 是会话保持工具，不是备份。
@@ -322,7 +328,7 @@ host, code.example.com, direct
 把示例域名替换为自己的完整 hostname，并把这两条精确规则放在 `MATCH`、`FINAL` 或其他兜底代理规则之前。修改后分别打开两个地址，确认仍先出现 Cloudflare Access，而不是源站页面。
 
 > [!IMPORTANT]
-> 只对自己的 `claude.<ZONE>` 和 `code.<ZONE>` 使用精确直连规则。不要照抄真实域名，不要把 VPS IP 写进规则，也不要为了省事把整个 `claude.ai`、Cloudflare、GitHub 或 Microsoft 域名设为直连。VS Code Remote Tunnel 不经过 `code.<ZONE>`，其动态服务端点不在这两条规则的范围内。
+> 只对自己的 `claude.<ZONE>` 和 `code.<ZONE>` 使用精确直连规则。不要照抄真实域名，不要把 VPS IP 写进规则，也不要为了省事把整个 `claude.ai`、Cloudflare、GitHub 或 Microsoft 域名设为直连。VS Code Remote Tunnel 不经过 `code.<ZONE>`，也不要盲目把微软 Tunnel Relay 域名强制设为 `DIRECT` 或绑定固定 Relay IP 路由（详见 [VS Code Remote Tunnel 指南的网络避坑说明](docs/vscode-remote-tunnel.md#3-本地代理与分流工具避坑指南)）。
 
 本地机场/中继只能留在本地设备，不得把代理变量写进服务器的 Chromium、code-server、VS Code Tunnel 或 Claude Code。这样本地网络变化不会改变 Claude 官方请求的 VPS 出口，但仍然不代表平台政策或地区限制被绕过；如果本地直连 Cloudflare 实测不可用，应恢复原规则并排查本地链路，而不是修改 VPS 的 Anthropic 出口。
 
@@ -330,10 +336,10 @@ host, code.example.com, direct
 
 - 网页端：只打开 `https://claude.<ZONE>`，不要在多个本地 Profile 之间混用同一账号。
 - 浏览器 Code：打开 `https://code.<ZONE>`，在 code-server Terminal 中连接同一个 tmux 会话。
-- 桌面 Code：从 VS Code 的 `Remote Tunnels: Connect to Tunnel` 进入，不要把 `code.<ZONE>` 填进 Remote-SSH 或 Tunnel 地址栏。
+- 桌面 Code：从 VS Code 的 `Remote Tunnels: Connect to Tunnel` 进入，不要点 `Turn on Remote Tunnel Access`，也不要把 `code.<ZONE>` 填进 Remote-SSH 或 Tunnel 地址栏。
 - 健康检查：只检查 systemd 状态、Chromium health、code-server healthz、Cloudflare Tunnel ready、回环监听和可选 Remote Tunnel 状态，不用真实模型请求做心跳。
 - 备份：至少备份 `/srv/claude-workspace/projects`、浏览器 Profile、Claude Code 状态、`/opt/claude-workspace` 和 Tunnel credentials；启用桌面入口时还要覆盖 VS Code Tunnel 的授权与注册状态。OAuth、Cookie 和密码只能进入加密备份。
-- 升级：一次只升级一个组件，先备份和记录版本，再做 ARM64 预检、监听边界验收和旧服务回归。
+- 升级：一次只升级一个组件，先备份和记录版本，再做 ARM64 预检、监听边界验收和旧服务回归。本地 VS Code 升级导致 Remote Tunnel 版本不匹配时，通过受管流程对齐服务器 CLI，并定期清理未使用的旧 Remote Server 缓存（保留 `vscode-tunnel-cli` 登录态）。
 
 ## 可选：Linux 多账户强隔离
 
@@ -373,5 +379,6 @@ git rev-list --all --objects
 ## 文件
 
 - AGENTS.md：AI 执行纪律和安全边界。
+- docs/vscode-remote-tunnel.md：VS Code Remote Tunnel 完整使用教程、独立配置/升级 Prompt 与故障排查。
 - scripts/check.sh：只读预检和验收。
 - LICENSE：项目许可。
